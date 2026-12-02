@@ -34,6 +34,7 @@ def _run_scripts(scripts, *, now, env=None, issues=None):
         const env = {...fixture.env};
         const outputs = {};
         const exported = {};
+        let issueLookups = 0;
         const core = {
           exportVariable(name, value) { env[name] = value; exported[name] = value; },
           setOutput(name, value) { outputs[name] = value; },
@@ -41,6 +42,7 @@ def _run_scripts(scripts, *, now, env=None, issues=None):
         };
         const github = {
           async graphql() {
+            issueLookups++;
             return {repository: {issues: {
               nodes: fixture.issues,
               pageInfo: {hasNextPage: false, endCursor: null}
@@ -54,7 +56,7 @@ def _run_scripts(scripts, *, now, env=None, issues=None):
               FixedDate, core, {env}, github, {repo: {owner: "example", repo: "digest"}}
             );
           }
-          console.log(JSON.stringify({env, exported, outputs}));
+          console.log(JSON.stringify({env, exported, outputs, issueLookups}));
         })().catch(error => { console.error(error); process.exitCode = 1; });
     """
     fixture = {
@@ -121,12 +123,32 @@ def test_legacy_workflow_exports_one_eastern_date_before_preflight_and_build(
     assert result["env"].get("DIGEST_DATE") == expected_date
 
 
-def test_legacy_preflight_uses_the_frozen_date_when_midnight_passes():
+@pytest.mark.parametrize(
+    ("now", "should_skip", "issue_lookups"),
+    [
+        ("2026-12-02T14:34:42Z", "true", 0),  # Observed early run at 09:34 EST.
+        ("2026-12-02T17:29:59Z", "true", 0),
+        ("2026-12-02T17:30:00Z", "false", 1),
+        ("2026-07-02T16:29:59Z", "true", 0),
+        ("2026-07-02T16:30:00Z", "false", 1),
+    ],
+)
+def test_scheduled_fallback_waits_for_1230_eastern(now, should_skip, issue_lookups):
+    steps = _workflow("digest.yml")["jobs"]["digest"]["steps"]
+    preflight = next(step for step in steps if step.get("id") == "preflight")
+    result = _run_scripts([preflight["with"]["script"]], now=now, env={"DIGEST_DATE": now[:10]})
+
+    assert result["outputs"]["should_skip"] == should_skip
+    assert result["issueLookups"] == issue_lookups
+
+
+@pytest.mark.parametrize("now", ["2026-09-07T16:30:00Z", "2026-09-07T20:30:00Z"])
+def test_scheduled_fallback_skips_published_digest_at_either_check(now):
     steps = _workflow("digest.yml")["jobs"]["digest"]["steps"]
     preflight = next(step for step in steps if step.get("id") == "preflight")
     result = _run_scripts(
         [preflight["with"]["script"]],
-        now="2026-09-08T04:00:01Z",
+        now=now,
         env={"DIGEST_DATE": "2026-09-07"},
         issues=[
             {
@@ -138,16 +160,25 @@ def test_legacy_preflight_uses_the_frozen_date_when_midnight_passes():
     )
 
     assert result["outputs"]["should_skip"] == "true"
+    assert result["issueLookups"] == 1
 
 
 def test_publication_receiver_remains_manual_only():
     assert set(_triggers(_workflow("publish-digest.yml"))) == {"workflow_dispatch"}
 
 
-def test_legacy_ai_schedule_remains_1230_eastern():
-    triggers = _triggers(_workflow("digest.yml"))
+def test_api_fallback_schedule_and_build_guards():
+    workflow = _workflow("digest.yml")
+    triggers = _triggers(workflow)
 
     assert set(triggers) == {"schedule", "workflow_dispatch"}
     assert triggers["schedule"] == [
-        {"cron": "30 12 * * *", "timezone": "America/New_York"}
+        {"cron": "30 12,16 * * *", "timezone": "America/New_York"}
     ]
+    steps = workflow["jobs"]["digest"]["steps"]
+    preflight = next(step for step in steps if step.get("id") == "preflight")
+    assert preflight["if"] == "github.event_name == 'schedule'"
+    for cmd in ("uv run python src/main.py", "uv run python src/main.py --publish-issue"):
+        step = next(step for step in steps if step.get("run") == cmd)
+        assert steps.index(preflight) < steps.index(step)
+        assert step["if"] == "steps.preflight.outputs.should_skip != 'true'"
