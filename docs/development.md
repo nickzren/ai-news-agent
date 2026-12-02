@@ -31,7 +31,9 @@ uv run python src/main.py
 
 ## CI and scheduled runs
 
-Scheduled GitHub Actions fallback runs target 12:30 PM `America/New_York` and use that timezone when matching today's digest issue and generating its title. This keeps DST changes and delayed runs from shifting the digest to the wrong calendar day. The fallback checks for the issue before calling the LLM, so it skips duplicate builds. Manual workflow dispatch intentionally bypasses that scheduled preflight. Push and pull request CI runs `pytest` and `mypy`. Scheduled agent runs generate locally and dispatch the final publish through GitHub Actions. Direct `--publish-issue` remains a manual fallback.
+Codex runs locally at 11:00 a.m. Eastern and sends the finished digest to GitHub Actions for publication. GitHub schedules the API fallback at 12:30 p.m. Eastern, with a second check at 4:30 p.m. Each scheduled run checks the actual time in `America/New_York` and exits before 12:30 p.m. Later runs call the API only if today's open `ai-digest` issue is missing. This gives Codex 90 minutes to publish and lets the fallback run independently when the Mac is asleep.
+
+Manual dispatch of the API workflow bypasses its scheduled preflight. Push and pull request CI runs `pytest` and `mypy`. Direct `--publish-issue` remains a manual fallback.
 
 ### Publication safety
 
