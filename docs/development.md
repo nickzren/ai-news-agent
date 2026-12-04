@@ -110,7 +110,6 @@ Agent decisions should use this JSON shape:
   "schema_version": 2,
   "kind": "ai-news-agent.decisions",
   "snapshot_id": "sha256:<copy exactly from digest-candidates.json>",
-  "executive_summary": "2-3 sentence overview of today's AI news.",
   "top_stories": ["g1i1"],
   "groups": []
 }
@@ -123,7 +122,6 @@ The empty `groups` skeleton above is valid only for a candidate snapshot with no
   "schema_version": 2,
   "kind": "ai-news-agent.decisions",
   "snapshot_id": "sha256:<copy exactly from digest-candidates.json>",
-  "executive_summary": "2-3 sentence overview of today's AI news.",
   "top_stories": ["g1i1"],
   "groups": [
     {
@@ -135,7 +133,6 @@ The empty `groups` skeleton above is valid only for a candidate snapshot with no
           "duplicate_ids": [],
           "category": "Tools & Applications",
           "short_title": "OpenAI launches coding assistant",
-          "summary_line": "Why this matters in one sentence.",
           "tier": "high"
         }
       ]
@@ -149,7 +146,6 @@ The empty `groups` skeleton above is valid only for a candidate snapshot with no
           "duplicate_ids": ["g2i2"],
           "category": "Research & Models",
           "short_title": "Researchers release a new reasoning model",
-          "summary_line": "Why this matters in one sentence.",
           "tier": "normal"
         }
       ]
@@ -175,7 +171,7 @@ The resolved `coverage_sources` list contains additional distinct sources, exclu
 
 `--dispatch-publish` sends the rendered digest to the publish-only GitHub Actions workflow so the final issue author is `app/github-actions`, which is friendlier to watch-email notifications than publishing through your own local GitHub identity.
 
-The default digest output is compact and title-first. `summary_line` and `executive_summary` are kept as decision metadata and are not rendered in the issue body. The API fallback no longer asks the model for them. The published issue title appends the leading top story, e.g. `AI Headlines - Jun 12: Bezos' Prometheus raises $12B`, while same-day deduplication matches on the `ai-digest` label and creation date rather than the title.
+The default digest output is compact and title-first. Decisions may still carry `summary_line` and `executive_summary`; they are accepted but never rendered, so neither the agent nor the API fallback needs to write them. The published issue title appends the leading top story, e.g. `AI Headlines - Jun 12: Bezos' Prometheus raises $12B`, while same-day deduplication matches on the `ai-digest` label and creation date rather than the title.
 
 ## Feed configuration
 
