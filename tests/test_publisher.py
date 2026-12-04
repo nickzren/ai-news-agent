@@ -998,3 +998,22 @@ def test_gh_call_is_time_bounded_and_reports_a_timeout(monkeypatch):
     with pytest.raises(RuntimeError, match="GitHub issue list failed: timed out after 60s"):
         publisher._list_open_issues_via_gh("o", "r")
     assert seen.get("timeout") == 60
+
+
+def test_github_graphql_request_via_token_rejects_a_non_json_body(monkeypatch):
+    class HtmlResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b"<html>Bad Gateway</html>"
+
+    monkeypatch.setattr(publisher, "urlopen", lambda request, timeout=30: HtmlResponse())
+
+    with pytest.raises(RuntimeError, match="GitHub GraphQL returned invalid JSON"):
+        publisher._github_graphql_request_via_token(
+            "query { viewer { login } }", {}, token="test-token"
+        )

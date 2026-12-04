@@ -405,13 +405,17 @@ def _github_graphql_request_via_token(
     )
     try:
         with urlopen(request, timeout=30) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+            body = response.read()
     except HTTPError as exc:  # pragma: no cover - exercised via behavior, not exact body
         detail = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"GitHub GraphQL failed: {exc.code} {detail}") from exc
     except (URLError, TimeoutError) as exc:  # pragma: no cover - network dependent
         raise RuntimeError(f"GitHub GraphQL failed: {exc}") from exc
 
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except ValueError as exc:
+        raise RuntimeError("GitHub GraphQL returned invalid JSON") from exc
     if not isinstance(payload, dict):
         raise RuntimeError("Unexpected GitHub GraphQL response")
     if payload.get("errors"):
