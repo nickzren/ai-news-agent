@@ -1906,3 +1906,31 @@ def test_api_path_emptied_by_repeats_renders_an_empty_digest(tmp_path, monkeypat
     result = build_graph().invoke({})
 
     assert "No fresh AI headlines" in result["markdown"]
+
+
+def test_apply_decisions_accepts_a_schema_v5_snapshot_without_guidance(tmp_path, monkeypatch):
+    import decision_contract
+
+    snapshot = build_candidate_snapshot([_item("a", "A distinct AI story about chips", 12)])
+    # Snapshots written before decision_guidance existed carry no such key.
+    del snapshot["decision_guidance"]
+    snapshot["snapshot_id"] = decision_contract._snapshot_id(snapshot)
+    candidates_file = tmp_path / "digest-candidates.json"
+    decisions_file = tmp_path / "digest-decisions.json"
+    candidates_file.write_text(json.dumps(snapshot), encoding="utf-8")
+    decisions_file.write_text(
+        json.dumps({
+            "schema_version": 2,
+            "kind": "ai-news-agent.decisions",
+            "snapshot_id": snapshot["snapshot_id"],
+            "groups": [{"group_id": "g1", "clusters": [{"keep_id": "g1i1", "duplicate_ids": []}]}],
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(graph, "_NEWS_FILE", tmp_path / "news.md")
+
+    result = apply_decisions_file(decisions_file, candidates_file)
+
+    assert validate_candidate_envelope(snapshot, expected_kind="ai-news-agent.candidates")
+    assert [item["id"] for item in result["items"]] == ["a"]
+    assert (tmp_path / "news.md").exists()
