@@ -203,3 +203,55 @@ def test_exhausted_retries_report_the_http_error(monkeypatch):
 
     assert len(attempts) == collector.RSS_RETRIES + 1
     assert stats["feed_errors"] == [{"source": "Blocked", "error": "HTTP Error 403: Forbidden"}]
+
+
+def test_multi_member_gzip_feed_is_read_in_full(monkeypatch):
+    feed = _feed("https://publisher.example/story", kind="rss")
+    body = gzip.compress(feed[:40]) + gzip.compress(feed[40:])
+
+    items, stats = _collect(monkeypatch, {_FEED_URL: _Response(body)})
+
+    assert [item["link"] for item in items] == ["https://publisher.example/story"]
+    assert stats["feeds_failed"] == 0
+
+
+def test_truncated_gzip_feed_is_a_feed_failure(monkeypatch):
+    body = gzip.compress(_feed("https://publisher.example/story", kind="rss"))[:-12]
+
+    items, stats = _collect(monkeypatch, {_FEED_URL: _Response(body)})
+
+    assert items == []
+    assert stats["feeds_failed"] == 1
+    assert stats["feed_errors"][0]["error"]
+
+
+def test_gzip_decompression_is_bounded_by_the_size_limit(monkeypatch):
+    read_sizes = []
+
+    class SpyGzipFile(gzip.GzipFile):
+        def read(self, size=-1):
+            read_sizes.append(size)
+            return super().read(size)
+
+    monkeypatch.setattr(collector.gzip, "GzipFile", SpyGzipFile)
+    body = gzip.compress(_feed("https://publisher.example/story", kind="rss"))
+
+    _collect(monkeypatch, {_FEED_URL: _Response(body)})
+
+    assert read_sizes == [collector.RSS_MAX_FEED_BYTES + 1]
+
+
+def test_feed_error_without_a_message_reports_its_type(monkeypatch):
+    def open_response(request, timeout):
+        raise ValueError()
+
+    monkeypatch.setattr(collector, "_now", lambda: _NOW)
+    monkeypatch.setattr(collector, "RSS_MAX_WORKERS", 1)
+    monkeypatch.setattr(
+        collector, "_load_feeds", lambda: {_FEED_URL: {"source": "Quiet", "category": "All"}}
+    )
+    monkeypatch.setattr(collector, "urlopen", open_response)
+
+    _items, stats = collector.collect_items_with_stats()
+
+    assert stats["feed_errors"] == [{"source": "Quiet", "error": "ValueError"}]

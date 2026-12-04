@@ -2,11 +2,12 @@
 RSS feed collector for ai-news-agent
 """
 import calendar
+import gzip
 import html
+import io
 import json
 import logging
 import re
-import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, NotRequired, TypedDict, cast
 from urllib.error import URLError
@@ -179,9 +180,9 @@ _GZIP_MAGIC = b"\x1f\x8b"
 
 def _gunzip(payload: bytes, url: str) -> bytes:
     """Some servers gzip a feed although the request did not ask for it."""
-    data = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16).decompress(
-        payload, RSS_MAX_FEED_BYTES + 1
-    )
+    # A bounded read caps memory; a truncated or corrupt stream raises.
+    with gzip.GzipFile(fileobj=io.BytesIO(payload)) as stream:
+        data = stream.read(RSS_MAX_FEED_BYTES + 1)
     if len(data) > RSS_MAX_FEED_BYTES:
         raise ValueError(
             f"Feed response exceeded max size ({RSS_MAX_FEED_BYTES} bytes): {url}"
@@ -220,7 +221,6 @@ def _fetch_with_retry(url: str) -> feedparser.FeedParserDict:
         }
         if payload[:2] == _GZIP_MAGIC:
             payload = _gunzip(payload, url)
-            response_headers.pop("content-encoding", None)
         response_headers.setdefault("content-type", "application/rss+xml")
         # Parsing bytes needs an explicit base; feedparser applies xml:base on top.
         response_headers["content-location"] = urljoin(
@@ -242,7 +242,8 @@ def _fetch_feed_entries(
         logger.info("Fetching %s...", src)
         parsed = _fetch_with_retry(url)
     except Exception as exc:
-        logger.error("Feed error for %s: %s", url, exc)
+        error = str(exc) or type(exc).__name__
+        logger.error("Feed error for %s: %s", url, error)
         return {
             "source": src,
             "category": category,
@@ -251,7 +252,7 @@ def _fetch_feed_entries(
             "feed_mode": feed_mode,
             "entries": [],
             "ok": False,
-            "error": str(exc),
+            "error": error,
         }
 
     if parsed.bozo:
