@@ -11,8 +11,8 @@ permissions:
 
 on:
   schedule:
-    # Allow a second check if the first event arrives early or is missed.
-    - cron: "30 12,16 * * *"
+    # GitHub delivers these events hours late; every two hours lets one land after the 12:30 gate.
+    - cron: "37 */2 * * *"
       timezone: "America/New_York"
   workflow_dispatch:
 

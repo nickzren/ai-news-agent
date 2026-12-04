@@ -31,7 +31,7 @@ uv run python src/main.py
 
 ## CI and scheduled runs
 
-Codex runs locally at 11:00 a.m. Eastern and sends the finished digest to GitHub Actions for publication. GitHub schedules the API fallback at 12:30 p.m. Eastern, with a second check at 4:30 p.m. Each scheduled run checks the actual time in `America/New_York` and exits before 12:30 p.m. Later runs call the API only if today's open `ai-digest` issue is missing. This gives Codex 90 minutes to publish and lets the fallback run independently when the Mac is asleep.
+Codex runs locally at 11:00 a.m. Eastern and sends the finished digest to GitHub Actions for publication. GitHub schedules the API fallback every two hours, at 37 minutes past each even hour Eastern, because it has delivered scheduled events up to 21 hours late. Each scheduled run checks the actual time in `America/New_York` and exits before 12:30 p.m. Later runs call the API only if today's open `ai-digest` issue is missing. This gives Codex 90 minutes to publish and lets the fallback run independently when the Mac is asleep.
 
 Manual dispatch of the API workflow bypasses its scheduled preflight. Push and pull request CI runs `pytest` and `mypy`. Direct `--publish-issue` remains a manual fallback.
 

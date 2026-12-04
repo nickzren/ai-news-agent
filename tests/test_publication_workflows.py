@@ -143,7 +143,7 @@ def test_scheduled_fallback_waits_for_1230_eastern(now, should_skip, issue_looku
 
 
 @pytest.mark.parametrize("now", ["2026-09-07T16:30:00Z", "2026-09-07T20:30:00Z"])
-def test_scheduled_fallback_skips_published_digest_at_either_check(now):
+def test_scheduled_fallback_skips_published_digest(now):
     steps = _workflow("digest.yml")["jobs"]["digest"]["steps"]
     preflight = next(step for step in steps if step.get("id") == "preflight")
     result = _run_scripts(
@@ -173,7 +173,7 @@ def test_api_fallback_schedule_and_build_guards():
 
     assert set(triggers) == {"schedule", "workflow_dispatch"}
     assert triggers["schedule"] == [
-        {"cron": "30 12,16 * * *", "timezone": "America/New_York"}
+        {"cron": "37 */2 * * *", "timezone": "America/New_York"}
     ]
     steps = workflow["jobs"]["digest"]["steps"]
     preflight = next(step for step in steps if step.get("id") == "preflight")
