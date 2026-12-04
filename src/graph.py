@@ -1454,6 +1454,7 @@ Rules:
 - If two or more items report the same underlying story (the same announcement, release, deal, ruling or incident), retain one in items and list each of the others once in duplicates, with duplicate_of set to the retained item's ID. Retain a core item over a discovery_only one, then the primary source, then the most informative report. duplicate_of must be an ID you listed in items. If the story itself is off-topic, put every report of it in off_topic_ids and none in duplicates. A follow-up that reports a distinct new development is not a duplicate. When unsure, keep both.
 - Mark clearly off-topic or low-signal items for a daily AI digest as off-topic.
 - Treat these as low-signal unless they reflect a material industry change: tutorials, Academy lessons, prompt guides, event promos, conference marketing, discount posts, and lightweight culture/reaction pieces.
+- Keep quiet days short; do not pad the digest to reach a length. When an item is borderline low-signal, mark it off-topic.
 - For each retained item, assign exactly one category from this list:
 {categories_str}
 - For each retained item, provide a short_title of 10 words or fewer.
