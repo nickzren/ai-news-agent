@@ -6,6 +6,7 @@ import html
 import json
 import logging
 import re
+import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, NotRequired, TypedDict, cast
 from urllib.error import URLError
@@ -173,6 +174,21 @@ def normalize_url(url: str) -> str:
     return urlunparse((scheme, netloc, path, "", query, ""))
 
 
+_GZIP_MAGIC = b"\x1f\x8b"
+
+
+def _gunzip(payload: bytes, url: str) -> bytes:
+    """Some servers gzip a feed although the request did not ask for it."""
+    data = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16).decompress(
+        payload, RSS_MAX_FEED_BYTES + 1
+    )
+    if len(data) > RSS_MAX_FEED_BYTES:
+        raise ValueError(
+            f"Feed response exceeded max size ({RSS_MAX_FEED_BYTES} bytes): {url}"
+        )
+    return data
+
+
 def _log_retry(retry_state) -> None:  # type: ignore[no-untyped-def]
     """Log retry attempts."""
     exc = retry_state.outcome.exception() if retry_state.outcome else None
@@ -188,6 +204,7 @@ def _log_retry(retry_state) -> None:  # type: ignore[no-untyped-def]
     wait=wait_exponential(multiplier=1, min=1, max=10),
     retry=retry_if_exception_type((URLError, TimeoutError)),
     before_sleep=_log_retry,
+    reraise=True,
 )
 def _fetch_with_retry(url: str) -> feedparser.FeedParserDict:
     """Fetch RSS feed with retry logic and request timeout."""
@@ -201,6 +218,9 @@ def _fetch_with_retry(url: str) -> feedparser.FeedParserDict:
         response_headers = {
             header.lower(): value for header, value in response.headers.items()
         }
+        if payload[:2] == _GZIP_MAGIC:
+            payload = _gunzip(payload, url)
+            response_headers.pop("content-encoding", None)
         response_headers.setdefault("content-type", "application/rss+xml")
         # Parsing bytes needs an explicit base; feedparser applies xml:base on top.
         response_headers["content-location"] = urljoin(

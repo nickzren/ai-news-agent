@@ -1,6 +1,8 @@
 """Feed URL resolution through the real parser with an in-memory HTTP response."""
 
+import gzip
 from datetime import datetime, timezone
+from urllib.error import HTTPError
 from xml.sax.saxutils import quoteattr
 
 import pytest
@@ -152,3 +154,52 @@ def test_feed_size_limit_still_reports_a_fetch_failure(monkeypatch):
     assert stats["feeds_failed"] == 1
     assert stats["feeds_succeeded"] == stats["items_collected"] == 0
     assert "exceeded max size (10 bytes)" in stats["feed_errors"][0]["error"]
+
+
+_FEED_URL = "https://publisher.example/feed"
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_gzip_compressed_feed_is_decompressed(monkeypatch, declared):
+    headers = {"Content-Type": "application/xml"}
+    if declared:
+        headers["Content-Encoding"] = "gzip"
+    body = gzip.compress(_feed("https://publisher.example/story", kind="rss"))
+
+    items, stats = _collect(monkeypatch, {_FEED_URL: _Response(body, headers=headers)})
+
+    assert [item["link"] for item in items] == ["https://publisher.example/story"]
+    assert stats["feeds_failed"] == 0
+
+
+def test_gzip_feed_that_expands_past_the_size_limit_is_rejected(monkeypatch):
+    monkeypatch.setattr(collector, "RSS_MAX_FEED_BYTES", 2_000)
+    body = gzip.compress(b"<rss>" + b"x" * 50_000 + b"</rss>")
+    assert len(body) < 2_000
+
+    items, stats = _collect(monkeypatch, {_FEED_URL: _Response(body)})
+
+    assert items == []
+    assert stats["feeds_failed"] == 1
+    assert "exceeded max size" in stats["feed_errors"][0]["error"]
+
+
+def test_exhausted_retries_report_the_http_error(monkeypatch):
+    attempts = []
+
+    def open_response(request, timeout):
+        attempts.append(request.full_url)
+        raise HTTPError(request.full_url, 403, "Forbidden", {}, None)
+
+    monkeypatch.setattr(collector, "_now", lambda: _NOW)
+    monkeypatch.setattr(collector, "RSS_MAX_WORKERS", 1)
+    monkeypatch.setattr(
+        collector, "_load_feeds", lambda: {_FEED_URL: {"source": "Blocked", "category": "All"}}
+    )
+    monkeypatch.setattr(collector, "urlopen", open_response)
+    monkeypatch.setattr(collector._fetch_with_retry.retry, "sleep", lambda _seconds: None)
+
+    _items, stats = collector.collect_items_with_stats()
+
+    assert len(attempts) == collector.RSS_RETRIES + 1
+    assert stats["feed_errors"] == [{"source": "Blocked", "error": "HTTP Error 403: Forbidden"}]
