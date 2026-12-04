@@ -192,3 +192,10 @@ def test_api_key_reaches_only_the_steps_that_need_it():
     assert "OPENAI_MODEL" not in str(job)
     keyed = [step["name"] for step in job["steps"] if "OPENAI_API_KEY" in step.get("env", {})]
     assert keyed == ["Validate required secrets", "Build digest with LangGraph"]
+
+
+def test_preflight_retries_failed_github_requests():
+    steps = _workflow("digest.yml")["jobs"]["digest"]["steps"]
+    preflight = next(step for step in steps if step.get("id") == "preflight")
+
+    assert preflight["with"]["retries"] == 3

@@ -41,6 +41,8 @@ jobs:
         id: preflight
         uses: actions/github-script@v9
         with:
+          # GitHub answered this lookup with a 503 in the sibling repo on Dec 1, 2026.
+          retries: 3
           script: |
             const easternTime = new Intl.DateTimeFormat('en-GB', {
               timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
