@@ -32,7 +32,7 @@ def test_classify_issue_error_marks_transient_network_failure():
 
 def test_classify_issue_error_marks_github_500_as_transient():
     kind, retryable = main._classify_issue_error(
-        "GitHub API GET /repos/nickzren/ai-news-agent/issues failed: 500 Internal Server Error"
+        "GitHub GraphQL failed: 500 Internal Server Error"
     )
 
     assert kind == "transient"
