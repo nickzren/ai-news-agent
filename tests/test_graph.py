@@ -1811,13 +1811,16 @@ def test_node_render_writes_to_configured_output(tmp_path, monkeypatch):
     assert result["markdown"]
 
 
-_HEALTHY_STATS = {
-    "feeds_total": 1,
-    "feeds_succeeded": 1,
-    "feeds_failed": 0,
-    "feed_errors": [],
-    "items_collected": 2,
-}
+def _healthy_stats(**overrides: object) -> dict[str, object]:
+    # A fresh dict per call: the drop step records its count on the stats.
+    return {
+        "feeds_total": 1,
+        "feeds_succeeded": 1,
+        "feeds_failed": 0,
+        "feed_errors": [],
+        "items_collected": 2,
+        **overrides,
+    }
 
 
 def _repeat_and_fresh_items() -> list[dict[str, object]]:
@@ -1829,7 +1832,7 @@ def _repeat_and_fresh_items() -> list[dict[str, object]]:
 
 def test_export_candidate_snapshot_drops_links_from_previous_digest(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        graph, "collect_items_with_stats", lambda: (_repeat_and_fresh_items(), _HEALTHY_STATS)
+        graph, "collect_items_with_stats", lambda: (_repeat_and_fresh_items(), _healthy_stats())
     )
     monkeypatch.setattr(graph, "_filter_items", lambda items: items)
     # The digest shows the display link; matching uses the normalized form.
@@ -1848,7 +1851,7 @@ def test_export_candidate_snapshot_drops_links_from_previous_digest(tmp_path, mo
 
 def test_node_collect_drops_links_from_previous_digest(monkeypatch):
     monkeypatch.setattr(
-        graph, "collect_items_with_stats", lambda: (_repeat_and_fresh_items(), _HEALTHY_STATS)
+        graph, "collect_items_with_stats", lambda: (_repeat_and_fresh_items(), _healthy_stats())
     )
     monkeypatch.setattr(graph, "previous_digest_links", lambda: ["https://example.com/repeat"])
 
@@ -1864,4 +1867,42 @@ def test_previous_digest_lookup_failure_keeps_all_items(monkeypatch):
     monkeypatch.setattr(graph, "previous_digest_links", failing_lookup)
     items = _repeat_and_fresh_items()
 
-    assert graph._drop_previously_published(items) == items
+    stats = _healthy_stats()
+
+    assert graph._drop_previously_published(items, stats) == items
+    assert "repeats_dropped" not in stats
+
+
+def test_snapshot_emptied_by_repeats_is_not_a_feed_failure(tmp_path, monkeypatch):
+    stats = _healthy_stats(feeds_total=2, feeds_failed=1)
+    items = [_item("https://example.com/repeat", "Repeated AI story from yesterday", 12)]
+    monkeypatch.setattr(graph, "collect_items_with_stats", lambda: (items, stats))
+    monkeypatch.setattr(graph, "previous_digest_links", lambda: ["https://example.com/repeat"])
+
+    snapshot, status = export_candidate_snapshot(tmp_path / "candidates.json")
+
+    assert snapshot["groups"] == []
+    assert (status["ok"], status["reason"]) == (True, "no_fresh_items")
+
+
+def test_empty_snapshot_with_a_failed_feed_and_no_repeats_still_fails(tmp_path, monkeypatch):
+    stats = _healthy_stats(feeds_total=2, feeds_failed=1, items_collected=0)
+    monkeypatch.setattr(graph, "collect_items_with_stats", lambda: ([], stats))
+    monkeypatch.setattr(graph, "previous_digest_links", lambda: ["https://example.com/repeat"])
+
+    _snapshot, status = export_candidate_snapshot(tmp_path / "candidates.json")
+
+    assert (status["ok"], status["reason"]) == (False, "empty_snapshot_with_feed_errors")
+
+
+def test_api_path_emptied_by_repeats_renders_an_empty_digest(tmp_path, monkeypatch):
+    stats = _healthy_stats(feeds_total=2, feeds_failed=1)
+    items = [_item("https://example.com/repeat", "Repeated AI story from yesterday", 12)]
+    monkeypatch.setattr(graph, "collect_items_with_stats", lambda: (items, stats))
+    monkeypatch.setattr(graph, "previous_digest_links", lambda: ["https://example.com/repeat"])
+    monkeypatch.setattr(graph, "_get_openai_api_key", lambda: "")
+    monkeypatch.setattr(graph, "_NEWS_FILE", tmp_path / "news.md")
+
+    result = build_graph().invoke({})
+
+    assert "No fresh AI headlines" in result["markdown"]

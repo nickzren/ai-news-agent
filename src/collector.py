@@ -7,7 +7,7 @@ import json
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, TypedDict, cast
+from typing import Any, NotRequired, TypedDict, cast
 from urllib.error import URLError
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -53,6 +53,7 @@ class CollectionStats(TypedDict):
     feeds_failed: int
     items_collected: int
     feed_errors: list[dict[str, str]]
+    repeats_dropped: NotRequired[int]
 
 
 class FeedFetchResult(TypedDict):

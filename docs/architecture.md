@@ -85,7 +85,7 @@ flowchart LR
 ## Pipeline notes
 
 - Exact duplicates are removed by normalized URL before any LLM call.
-- Items whose normalized URL already appears in the previous digest issue are dropped before filtering, on both the agent and API paths. The lookup is one GitHub read; if it fails, every item is kept.
+- Items whose normalized URL already appears in the previous digest issue are dropped before filtering, on both the agent and API paths. The lookup is one GitHub read; if it fails, every item is kept. A snapshot emptied only by this drop is reported as `no_fresh_items`, not as a feed failure.
 - Source-specific low-signal items such as webinars, sponsored posts, Academy tutorials, and event promos are dropped before grouping.
 - Podcast-style discussion posts from broad news feeds are also filtered before grouping.
 - Broad mixed-source feeds can also be gated by source-specific title rules before grouping.

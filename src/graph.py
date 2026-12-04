@@ -738,7 +738,12 @@ def _build_candidate_export_status(
     elif collector_stats["feeds_succeeded"] == 0:
         ok = False
         reason = "feed_fetch_failed"
-    elif groups == 0 and collector_stats["feeds_failed"] > 0:
+    elif (
+        groups == 0
+        and collector_stats["feeds_failed"] > 0
+        # Items that were all in the previous digest show the feeds are flowing.
+        and not collector_stats.get("repeats_dropped")
+    ):
         ok = False
         reason = "empty_snapshot_with_feed_errors"
     elif groups == 0:
@@ -1160,7 +1165,10 @@ def _apply_structured_response(
     ))
 
 
-def _drop_previously_published(items: list[CollectedItem]) -> list[CollectedItem]:
+def _drop_previously_published(
+    items: list[CollectedItem],
+    collector_stats: CollectionStats,
+) -> list[CollectedItem]:
     """Drop items the previous digest already linked; a failed lookup keeps them all."""
     try:
         published = {normalize_url(link) for link in previous_digest_links()}
@@ -1168,6 +1176,7 @@ def _drop_previously_published(items: list[CollectedItem]) -> list[CollectedItem
         logger.warning("Previous digest lookup failed; keeping all items: %s", exc)
         return items
     fresh = [item for item in items if item["id"] not in published]
+    collector_stats["repeats_dropped"] = len(items) - len(fresh)
     if len(fresh) < len(items):
         logger.info(
             "Dropped %d items already in the previous digest",
@@ -1178,7 +1187,7 @@ def _drop_previously_published(items: list[CollectedItem]) -> list[CollectedItem
 
 def node_collect(state: DigestState) -> DigestState:
     items, collector_stats = collect_items_with_stats()
-    items = _drop_previously_published(items)
+    items = _drop_previously_published(items, collector_stats)
     logger.info("Collected %d items", len(items))
     state["items"] = items
     state["collection_stats"] = collector_stats
@@ -1189,7 +1198,7 @@ def export_candidate_snapshot(
     output_path: Path,
 ) -> tuple[dict[str, Any], CandidateExportStatus]:
     items, collector_stats = collect_items_with_stats()
-    filtered_items = _filter_items(_drop_previously_published(items))
+    filtered_items = _filter_items(_drop_previously_published(items, collector_stats))
     snapshot_payload = build_candidate_snapshot(filtered_items)
     status = _build_candidate_export_status(
         collector_stats,
