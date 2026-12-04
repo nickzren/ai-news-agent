@@ -99,6 +99,7 @@ flowchart LR
 - `discovery_only` feeds can still merge into a core story and contribute coverage context, but standalone discovery-only items are dropped before final render.
 - When fallback top stories are auto-selected, the digest prefers category diversity before repeating the same lane.
 - The LLM receives candidate groups and returns structured duplicate clusters instead of line-based `SKIP` output.
+- The enrichment call sees every retained item, so it can also merge reports of one story that candidate grouping kept apart, because headlines from different outlets often share only one generic word.
 - Categorization has three outcomes. Validated dedupe and enrichment responses proceed to rendering. A missing `OPENAI_API_KEY` may proceed with the existing local heuristic path. An attempted API failure — quota, timeout, connection, malformed response, or invalid dispositions including missing, repeated, unknown, or overlapping IDs — raises before rendering. The complete response is validated before applying its contents or promoting a keep; see the [API response contract](development.md#api-response-contract).
 - `--dispatch-publish` triggers `.github/workflows/publish-digest.yml` with a compressed digest payload, and that workflow runs the repo-local `--publish-issue` path on GitHub Actions. Direct `--publish-issue` remains a manual fallback.
 - Short display titles are generated only for kept items after duplicates are resolved.

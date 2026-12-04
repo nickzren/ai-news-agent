@@ -647,7 +647,7 @@ def test_node_categorize_uses_structured_llm_response(monkeypatch):
 
     assert len(prompts) == 2
     assert "Deduplicate these AI news groups." in prompts[0]
-    assert "Enrich these deduplicated AI news items" in prompts[1]
+    assert "Enrich these AI news items" in prompts[1]
     assert len(result["items"]) == 2
     assert [item["title"] for item in result["items"]] == [
         "OpenAI launches coding assistant",
@@ -706,7 +706,7 @@ def test_node_categorize_skips_dedupe_call_when_no_ambiguous_groups(monkeypatch)
     result = node_categorize({"items": items})
 
     assert len(prompts) == 1
-    assert "Enrich these deduplicated AI news items" in prompts[0]
+    assert "Enrich these AI news items" in prompts[0]
     assert len(result["items"]) == 2
 
 

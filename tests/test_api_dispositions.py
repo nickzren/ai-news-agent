@@ -125,6 +125,14 @@ def test_dedupe_validates_later_groups_before_promotion_or_seeding(monkeypatch):
     pytest.param({"items": [{"item_id": "g1i1"}, {"item_id": "g1i2"}], "off_topic_ids": ["unknown"]}, id="unknown-off-topic"),
     pytest.param({"items": [{"item_id": "g1i1"}, {"item_id": "g1i2"}], "off_topic_ids": [None]}, id="off-topic-id-not-string"),
     pytest.param({"items": [{"item_id": "g1i1"}, {"item_id": "g1i2"}], "off_topic_ids": None}, id="off-topic-not-list"),
+    pytest.param({"items": [{"item_id": "g1i1"}, {"item_id": "g1i2"}], "duplicates": None}, id="duplicates-not-list"),
+    pytest.param({"items": [{"item_id": "g1i1"}], "duplicates": [None]}, id="duplicate-not-object"),
+    pytest.param({"items": [{"item_id": "g1i1"}], "duplicates": [{"item_id": "g1i2"}]}, id="duplicate-without-target"),
+    pytest.param({"items": [{"item_id": "g1i1"}], "duplicates": [{"item_id": "g1i2", "duplicate_of": "g1i2"}]}, id="duplicate-of-itself"),
+    pytest.param({"items": [{"item_id": "g1i1"}], "duplicates": [{"item_id": "g1i2", "duplicate_of": "unknown"}]}, id="duplicate-of-unknown"),
+    pytest.param({"items": [], "off_topic_ids": ["g1i1"], "duplicates": [{"item_id": "g1i2", "duplicate_of": "g1i1"}]}, id="duplicate-of-off-topic"),
+    pytest.param({"items": [{"item_id": "g1i1"}, {"item_id": "g1i2"}], "duplicates": [{"item_id": "g1i2", "duplicate_of": "g1i1"}]}, id="item-duplicate-conflict"),
+    pytest.param({"items": [{"item_id": "g1i1"}], "duplicates": [{"item_id": "g1i2", "duplicate_of": "g1i1"}, {"item_id": "g1i2", "duplicate_of": "g1i1"}]}, id="repeated-duplicate"),
 ])
 def test_enrichment_rejects_invalid_dispositions_without_mutation(response):
     items = [graph._seed_resolved_item(_item(i), f"g1i{i + 1}") for i in range(2)]
@@ -239,3 +247,68 @@ def test_malformed_api_response_stops_before_render(case, monkeypatch, tmp_path,
         graph.build_graph().invoke({"items": []})
     assert not (tmp_path / "news.md").exists()
     assert len(calls) == (1 if case.startswith("dedupe-") else 2)
+
+
+def test_enrichment_merges_same_story_items_into_the_retained_one(caplog):
+    items = [graph._seed_resolved_item(_item(i), f"g{i + 1}i1") for i in range(3)]
+
+    with caplog.at_level(logging.INFO):
+        result = graph._apply_enrichment_response(
+            {}, items,
+            {"items": [{"item_id": "g1i1"}, {"item_id": "g3i1"}],
+             "duplicates": [{"item_id": "g2i1", "duplicate_of": "g1i1"}]},
+            skipped_items=0, log_label="integrity",
+        )
+
+    by_id = {item["_prompt_id"]: item for item in result["items"]}
+    assert set(by_id) == {"g1i1", "g3i1"}
+    assert by_id["g1i1"]["coverage_sources"] == ["Wire 1"]
+    assert by_id["g3i1"]["coverage_sources"] == []
+    assert "integrity: 2 items (skipped 1 items)" in caplog.text
+
+
+def test_enrichment_duplicate_of_a_discovery_only_item_promotes_the_core_item():
+    items = [
+        graph._seed_resolved_item(_item(0, feed_mode="discovery_only"), "g1i1"),
+        graph._seed_resolved_item(_item(1), "g2i1"),
+        graph._seed_resolved_item(_item(2), "g3i1"),
+    ]
+
+    result = graph._apply_enrichment_response(
+        {}, items,
+        {"items": [{"item_id": "g1i1", "short_title": "Shared story", "tier": "high",
+                    "category": graph.CATEGORIES[1]},
+                   {"item_id": "g3i1"}],
+         "duplicates": [{"item_id": "g2i1", "duplicate_of": "g1i1"}],
+         "top_stories": ["g1i1"]},
+        skipped_items=0, log_label="test",
+    )
+
+    by_id = {item["_prompt_id"]: item for item in result["items"]}
+    assert set(by_id) == {"g2i1", "g3i1"}
+    kept = by_id["g2i1"]
+    assert kept["link"] == "https://example.com/article-1"
+    assert (kept["title"], kept["tier"], kept["category"]) == ("Shared story", "high", graph.CATEGORIES[1])
+    assert kept["coverage_sources"] == ["Wire 0"]
+    # Without the remap the requested ID is unknown and both items are auto-selected.
+    assert result["top_stories"] == ["g2i1"]
+
+
+def test_enrichment_prompt_asks_for_duplicates_and_not_for_unrendered_summaries(monkeypatch):
+    prompts = []
+
+    def respond(_client, prompt):
+        prompts.append(prompt)
+        return json.dumps({"items": [{"item_id": "g1i1"}], "off_topic_ids": [], "duplicates": []})
+
+    monkeypatch.setattr(graph, "_chat_completion_text", respond)
+    monkeypatch.setattr(graph, "node_collect", lambda _state: {"items": [_item(0)]})
+    monkeypatch.setattr(graph, "node_filter", lambda state: state)
+
+    graph.build_graph().invoke({"items": []})
+
+    [prompt] = prompts
+    instructions = prompt.split("Input JSON:")[0]
+    assert '"duplicates"' in instructions and "duplicate_of" in instructions
+    assert "summary_line" not in instructions
+    assert "executive_summary" not in instructions

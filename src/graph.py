@@ -956,11 +956,14 @@ def _validate_enrichment_dispositions(
     expected_ids: set[str],
     response_items: Any,
     off_topic_ids: Any,
+    duplicates: Any,
 ) -> None:
     if not isinstance(response_items, list):
         raise ValueError("LLM enrichment response missing items list")
     if not isinstance(off_topic_ids, list):
         raise ValueError("LLM enrichment off_topic_ids must be a list")
+    if not isinstance(duplicates, list):
+        raise ValueError("LLM enrichment duplicates must be a list")
 
     seen_ids: set[str] = set()
 
@@ -975,8 +978,18 @@ def _validate_enrichment_dispositions(
         if not isinstance(response_item, dict):
             raise ValueError("LLM enrichment item must be an object")
         record_item(response_item.get("item_id"))
+    retained_ids = set(seen_ids)
     for item_id in off_topic_ids:
         record_item(item_id)
+    for duplicate in duplicates:
+        if not isinstance(duplicate, dict):
+            raise ValueError("LLM enrichment duplicate must be an object")
+        record_item(duplicate.get("item_id"))
+        if duplicate.get("duplicate_of") not in retained_ids:
+            raise ValueError(
+                "Enrichment duplicate_of is not a retained item: "
+                f"{duplicate.get('duplicate_of')}"
+            )
 
     missing = sorted(expected_ids - seen_ids)
     if missing:
@@ -984,6 +997,44 @@ def _validate_enrichment_dispositions(
             "LLM enrichment response did not account for "
             f"{len(missing)} candidate(s): {', '.join(missing)}"
         )
+
+
+def _is_discovery_only(item: ResolvedItem) -> bool:
+    return bool(_normalize_feed_mode(item.get("feed_mode")) == "discovery_only")
+
+
+def _merge_enrichment_duplicates(
+    enriched_items: list[ResolvedItem],
+    item_lookup: dict[str, ResolvedItem],
+    duplicates: list[dict[str, Any]],
+) -> dict[str, str]:
+    """Fold same-story items into the retained one; return retained IDs that were promoted."""
+    positions = {str(item["_prompt_id"]): index for index, item in enumerate(enriched_items)}
+    promoted_ids: dict[str, str] = {}
+    for duplicate in duplicates:
+        position = positions[duplicate["duplicate_of"]]
+        kept = enriched_items[position]
+        merged = item_lookup[duplicate["item_id"]]
+        if _is_discovery_only(kept) and not _is_discovery_only(merged):
+            # Discovery-only items are never rendered, so the core item carries the story.
+            merged["category"] = kept["category"]
+            merged["title"] = kept["title"]
+            merged["tier"] = kept["tier"]
+            merged["summary_line"] = kept["summary_line"]
+            kept, merged = merged, kept
+            enriched_items[position] = kept
+            promoted_ids[duplicate["duplicate_of"]] = duplicate["item_id"]
+        kept["coverage_sources"] = _normalize_coverage_sources(
+            str(kept.get("source", "")),
+            [
+                *kept.get("coverage_sources", []),
+                str(merged.get("source", "")),
+                *merged.get("coverage_sources", []),
+            ],
+        )
+    if duplicates:
+        logger.info("Merged %d same-story items during enrichment", len(duplicates))
+    return promoted_ids
 
 
 def _apply_enrichment_response(
@@ -996,12 +1047,15 @@ def _apply_enrichment_response(
 ) -> DigestState:
     response_items = response_payload.get("items", [])
     raw_off_topic_ids = response_payload.get("off_topic_ids", [])
+    duplicates = response_payload.get("duplicates", [])
     item_lookup = {
         str(item.get("_prompt_id", "")).strip(): item
         for item in items
         if str(item.get("_prompt_id", "")).strip()
     }
-    _validate_enrichment_dispositions(set(item_lookup), response_items, raw_off_topic_ids)
+    _validate_enrichment_dispositions(
+        set(item_lookup), response_items, raw_off_topic_ids, duplicates
+    )
 
     executive_summary = str(response_payload.get("executive_summary", "")).strip()
     raw_top_stories = response_payload.get("top_stories", [])
@@ -1029,12 +1083,15 @@ def _apply_enrichment_response(
         item["tier"] = raw_tier if raw_tier in ("high", "normal") else "normal"
         enriched_items.append(item)
 
+    promoted_ids = _merge_enrichment_duplicates(enriched_items, item_lookup, duplicates)
+    top_story_ids = [promoted_ids.get(story_id, story_id) for story_id in top_story_ids]
+
     state["executive_summary"] = executive_summary
     state["top_stories"] = top_story_ids
     return cast(DigestState, _finalize_items(
         state,
         enriched_items,
-        skipped_items + len(off_topic_ids),
+        skipped_items + len(off_topic_ids) + len(duplicates),
         log_label=log_label,
         logger=logger,
         paper_limit=PAPER_LIMIT,
@@ -1380,35 +1437,33 @@ def _enrich_resolved_items(
         {"items": [_serialize_enrichment_item(item) for item in resolved_items]},
         ensure_ascii=True,
     )
-    enrichment_prompt = f"""Enrich these deduplicated AI news items for the daily digest.
+    enrichment_prompt = f"""Enrich these AI news items for the daily digest.
 
-Each item is already deduplicated.
+Items with matching headlines were already merged, but different outlets can still report the same story under different headlines.
 
 Rules:
-- Include every input item ID exactly once: either as an item_id in items or in off_topic_ids. Do not repeat IDs, invent IDs, or put an ID in both lists. Return both lists, using [] when empty.
+- Include every input item ID exactly once: as an item_id in items, in off_topic_ids, or as an item_id in duplicates. Do not repeat IDs, invent IDs, or put an ID in more than one place. Return all three lists, using [] when empty.
+- If two or more items report the same underlying story (the same announcement, release, deal, ruling or incident), retain one in items and list each of the others once in duplicates, with duplicate_of set to the retained item's ID. Retain a core item over a discovery_only one, then the primary source, then the most informative report. A follow-up that reports a distinct new development is not a duplicate. When unsure, keep both.
 - Mark clearly off-topic or low-signal items for a daily AI digest as off-topic.
 - Treat these as low-signal unless they reflect a material industry change: tutorials, Academy lessons, prompt guides, event promos, conference marketing, discount posts, and lightweight culture/reaction pieces.
 - For each retained item, assign exactly one category from this list:
 {categories_str}
 - For each retained item, provide a short_title of 10 words or fewer.
-- For each retained item, provide a summary_line: one plain-English sentence explaining why a general reader should care about this story.
 - For each retained item, assign a tier: "high" if the story has broad impact, strong novelty, solid evidence, or high practical relevance; otherwise "normal".
 - Use source_role, feed_mode, and coverage_count as signals for authority and importance.
 - Discovery-only items are supporting signals. Do not prioritize them over core items in top_stories when a core item covers the same event.
-- Write an executive_summary: 2-3 sentences capturing the day's most important AI themes.
 - Pick up to 3 most significant item_ids as top_stories, drawn from high-tier items when possible.
 
 Return JSON only with this schema:
 {{
-  "executive_summary": "2-3 sentence overview of today's AI news.",
   "top_stories": ["g1i1"],
   "off_topic_ids": ["g2i1"],
+  "duplicates": [{{"item_id": "g3i1", "duplicate_of": "g1i1"}}],
   "items": [
     {{
       "item_id": "g1i1",
       "category": "Breaking News",
       "short_title": "Example short title",
-      "summary_line": "Why this matters in one sentence.",
       "tier": "high"
     }}
   ]

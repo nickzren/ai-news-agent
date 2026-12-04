@@ -48,7 +48,7 @@ Direct local `--publish-issue` without `DIGEST_DATE` remains a manual fallback u
 The API graph uses separate dedupe and enrichment responses:
 
 - Dedupe must return every requested group exactly once and account for every requested item exactly once as a keep or duplicate within its own group. Distinct keeps require explicit singleton clusters with `duplicate_ids: []`, including discovery-only items. Off-topic filtering belongs to enrichment; dedupe may omit `off_topic_ids` or leave it empty.
-- Enrichment must account for every requested item ID exactly once in `items` or `off_topic_ids`, with no overlap, repeats, or unknown IDs. An omitted `off_topic_ids` defaults to an empty list.
+- Enrichment must account for every requested item ID exactly once in `items`, `off_topic_ids` or `duplicates`, with no overlap, repeats, or unknown IDs. Each `duplicates` entry gives an `item_id` and the retained `duplicate_of` item that reports the same story; this is how reports that candidate grouping kept apart are merged. The retained item gains the duplicate's sources, and a core item is rendered in place of a discovery-only one. Omitted `off_topic_ids` and `duplicates` default to empty lists.
 - The complete set of response dispositions is validated before applying response contents or promoting a requested keep. Omitted candidates are not silently seeded or retained. Valid singleton/promotion behavior and optional title/summary defaults remain unchanged. Duplicate counts include each discarded item once; distinct-source coverage remains a separate measure.
 
 Invalid API responses raise and stop the graph before rendering, as do other attempted API failures. The existing no-key local path remains available.
@@ -173,7 +173,7 @@ The resolved `coverage_sources` list contains additional distinct sources, exclu
 
 `--dispatch-publish` sends the rendered digest to the publish-only GitHub Actions workflow so the final issue author is `app/github-actions`, which is friendlier to watch-email notifications than publishing through your own local GitHub identity.
 
-The default digest output is compact and title-first. `summary_line` and `executive_summary` are kept as decision metadata and are not rendered in the issue body. The published issue title appends the leading top story, e.g. `AI Headlines - Jun 12: Bezos' Prometheus raises $12B`, while same-day deduplication matches on the `ai-digest` label and creation date rather than the title.
+The default digest output is compact and title-first. `summary_line` and `executive_summary` are kept as decision metadata and are not rendered in the issue body. The API fallback no longer asks the model for them. The published issue title appends the leading top story, e.g. `AI Headlines - Jun 12: Bezos' Prometheus raises $12B`, while same-day deduplication matches on the `ai-digest` label and creation date rather than the title.
 
 ## Feed configuration
 
