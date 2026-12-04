@@ -1934,3 +1934,19 @@ def test_apply_decisions_accepts_a_schema_v5_snapshot_without_guidance(tmp_path,
     assert validate_candidate_envelope(snapshot, expected_kind="ai-news-agent.candidates")
     assert [item["id"] for item in result["items"]] == ["a"]
     assert (tmp_path / "news.md").exists()
+
+
+@pytest.mark.parametrize(("core_failed", "expected"), [
+    (0, (True, "no_fresh_items")),
+    (1, (False, "empty_snapshot_with_feed_errors")),
+])
+def test_empty_snapshot_fails_only_when_a_core_feed_failed(tmp_path, monkeypatch, core_failed, expected):
+    stats = _healthy_stats(
+        feeds_total=25, feeds_succeeded=23, feeds_failed=2,
+        core_feeds_failed=core_failed, items_collected=0,
+    )
+    monkeypatch.setattr(graph, "collect_items_with_stats", lambda: ([], stats))
+
+    _snapshot, status = export_candidate_snapshot(tmp_path / "candidates.json")
+
+    assert (status["ok"], status["reason"]) == expected

@@ -55,6 +55,7 @@ class CollectionStats(TypedDict):
     feeds_failed: int
     items_collected: int
     feed_errors: list[dict[str, str]]
+    core_feeds_failed: NotRequired[int]
     repeats_dropped: NotRequired[int]
 
 
@@ -311,6 +312,7 @@ def collect_items_with_stats() -> tuple[list[CollectedItem], CollectionStats]:
 
     feeds_succeeded = 0
     feeds_failed = 0
+    core_feeds_failed = 0
     feed_errors: list[dict[str, str]] = []
 
     for result in feed_results:
@@ -318,6 +320,8 @@ def collect_items_with_stats() -> tuple[list[CollectedItem], CollectionStats]:
             feeds_succeeded += 1
         else:
             feeds_failed += 1
+            if result["feed_mode"] != "discovery_only":
+                core_feeds_failed += 1
             feed_errors.append(
                 {
                     "source": result["source"],
@@ -362,6 +366,7 @@ def collect_items_with_stats() -> tuple[list[CollectedItem], CollectionStats]:
         "feeds_total": len(feeds),
         "feeds_succeeded": feeds_succeeded,
         "feeds_failed": feeds_failed,
+        "core_feeds_failed": core_feeds_failed,
         "items_collected": len(items),
         "feed_errors": feed_errors,
     }

@@ -74,6 +74,14 @@ def test_documented_exhaustive_decisions_apply_without_editorial_fallback(tmp_pa
 
     for example in _documented_decisions():
         if not example["groups"]:
+            empty = build_candidate_envelope(
+                kind="ai-news-agent.candidates", categories=CATEGORIES, groups=[]
+            )
+            empty_file = tmp_path / "empty-candidates.json"
+            empty_file.write_text(json.dumps(empty), encoding="utf-8")
+            example["snapshot_id"] = empty["snapshot_id"]
+            decisions_file.write_text(json.dumps(example), encoding="utf-8")
+            assert graph.apply_decisions_file(decisions_file, empty_file)["items"] == []
             continue
         example["snapshot_id"] = snapshot["snapshot_id"]
         decisions_file.write_text(json.dumps(example), encoding="utf-8")

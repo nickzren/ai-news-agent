@@ -740,7 +740,8 @@ def _build_candidate_export_status(
         reason = "feed_fetch_failed"
     elif (
         groups == 0
-        and collector_stats["feeds_failed"] > 0
+        # Discovery-only feeds never carry a story alone, and two are blocked on GitHub's runners.
+        and collector_stats.get("core_feeds_failed", collector_stats["feeds_failed"]) > 0
         # Items that were all in the previous digest show the feeds are flowing.
         and not collector_stats.get("repeats_dropped")
     ):

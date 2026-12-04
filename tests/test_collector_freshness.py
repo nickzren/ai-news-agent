@@ -63,6 +63,7 @@ def test_collects_only_the_inclusive_utc_window(monkeypatch, published, expected
         "feeds_total": 1,
         "feeds_succeeded": 1,
         "feeds_failed": 0,
+        "core_feeds_failed": 0,
         "items_collected": expected_count,
         "feed_errors": [],
     }
@@ -94,6 +95,7 @@ def test_fetch_elapsed_time_does_not_move_either_window_boundary(monkeypatch, ma
         "feeds_total": 2,
         "feeds_succeeded": 2,
         "feeds_failed": 0,
+        "core_feeds_failed": 0,
         "items_collected": 1,
         "feed_errors": [],
     }

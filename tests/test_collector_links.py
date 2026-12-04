@@ -104,7 +104,7 @@ def test_collect_resolves_links_against_final_response(
 
     assert [(item["link"], item["id"]) for item in items] == [(expected, expected)]
     assert stats == {
-        "feeds_total": 1, "feeds_succeeded": 1, "feeds_failed": 0,
+        "feeds_total": 1, "feeds_succeeded": 1, "feeds_failed": 0, "core_feeds_failed": 0,
         "items_collected": 1, "feed_errors": [],
     }
 
@@ -255,3 +255,21 @@ def test_feed_error_without_a_message_reports_its_type(monkeypatch):
     _items, stats = collector.collect_items_with_stats()
 
     assert stats["feed_errors"] == [{"source": "Quiet", "error": "ValueError"}]
+
+
+def test_failed_discovery_only_feed_is_not_counted_as_a_core_failure(monkeypatch):
+    def open_response(request, timeout):
+        raise HTTPError(request.full_url, 403, "Forbidden", {}, None)
+
+    monkeypatch.setattr(collector, "_now", lambda: _NOW)
+    monkeypatch.setattr(collector, "RSS_MAX_WORKERS", 1)
+    monkeypatch.setattr(collector, "_load_feeds", lambda: {
+        "https://newsletter.example/feed": {"source": "Newsletter", "category": "All", "feed_mode": "discovery_only"},
+        "https://core.example/feed": {"source": "Core", "category": "All"},
+    })
+    monkeypatch.setattr(collector, "urlopen", open_response)
+    monkeypatch.setattr(collector._fetch_with_retry.retry, "sleep", lambda _seconds: None)
+
+    _items, stats = collector.collect_items_with_stats()
+
+    assert (stats["feeds_failed"], stats["core_feeds_failed"]) == (2, 1)

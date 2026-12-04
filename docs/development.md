@@ -110,7 +110,7 @@ Agent decisions should use this JSON shape:
   "schema_version": 2,
   "kind": "ai-news-agent.decisions",
   "snapshot_id": "sha256:<copy exactly from digest-candidates.json>",
-  "top_stories": ["g1i1"],
+  "top_stories": [],
   "groups": []
 }
 ```

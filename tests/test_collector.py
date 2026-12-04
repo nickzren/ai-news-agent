@@ -167,6 +167,7 @@ def test_collect_items_with_stats_counts_bozo_empty_feed_as_failed(monkeypatch):
         "feeds_total": 1,
         "feeds_succeeded": 0,
         "feeds_failed": 1,
+        "core_feeds_failed": 1,
         "items_collected": 0,
         "feed_errors": [{"source": "Example Feed", "error": "malformed feed with no usable entries"}],
     }
@@ -205,6 +206,7 @@ def test_collect_items_with_stats_counts_bozo_junk_entries_as_failed(monkeypatch
         "feeds_total": 1,
         "feeds_succeeded": 0,
         "feeds_failed": 1,
+        "core_feeds_failed": 1,
         "items_collected": 0,
         "feed_errors": [{"source": "Example Feed", "error": "malformed feed with no usable entries"}],
     }
@@ -347,6 +349,7 @@ def test_collect_items_with_stats_tracks_feed_health(monkeypatch):
         "feeds_total": 2,
         "feeds_succeeded": 1,
         "feeds_failed": 1,
+        "core_feeds_failed": 1,
         "items_collected": 1,
         "feed_errors": [{"source": "Bad Feed", "error": "<urlopen error feed down>"}],
     }
