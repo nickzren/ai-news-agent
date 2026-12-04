@@ -21,7 +21,7 @@ cp .env.example .env
 # Placeholder values such as sk-... or your_api_key_here are treated as missing
 ```
 
-The default API fallback model is `gpt-6-luna`. Set `OPENAI_MODEL` to override it.
+The default API fallback model is `gpt-6-luna`. Set `OPENAI_MODEL` in a local `.env` to override it; the GitHub workflow always uses the default.
 
 ### 3. Run
 
@@ -42,9 +42,6 @@ Manual dispatch of the API workflow bypasses its scheduled preflight. Push and p
 The API-build workflow freezes `DIGEST_DATE` before preflight and build. Title generation and issue selection use that same date. Both publishing workflows share the repository-wide `digest-publish-${{ github.repository }}` concurrency group with `cancel-in-progress: false` and `queue: max`. This serializes Actions publishers, retains up to 100 pending runs, and leaves the existing final issue lookup inside the lock. Same-day retries update the existing issue rather than create another. Queue order is not a promise of dispatch order. See [GitHub concurrency documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
 
 Direct local `--publish-issue` without `DIGEST_DATE` remains a manual fallback using the date when the command starts; an explicitly supplied date is still validated. It does not participate in the Actions lock and must not run concurrently with Actions publishers. Standalone `--check-issue` still checks today's issue. The date binds dispatch/build to publication, not the age of an arbitrary local `news.md`; regenerate stale local output instead of redispatching it as new news.
-
-For rollout, merge the producer, receiver and workflow lock together in each repo, then update the local checkout before the next agent run. Older callers missing `digest_date` fail closed against the new receiver. Already-running workflows using older code are not retroactively protected; let those finish or handle them explicitly before relying on the new gate. No schedule or fallback-policy change is part of this batch.
-
 
 ## API response contract
 

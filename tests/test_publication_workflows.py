@@ -182,3 +182,13 @@ def test_api_fallback_schedule_and_build_guards():
         step = next(step for step in steps if step.get("run") == cmd)
         assert steps.index(preflight) < steps.index(step)
         assert step["if"] == "steps.preflight.outputs.should_skip != 'true'"
+
+
+def test_api_key_reaches_only_the_steps_that_need_it():
+    job = _workflow("digest.yml")["jobs"]["digest"]
+
+    assert "OPENAI_API_KEY" not in job["env"]
+    # The model comes from code only; a workflow-level override would silently win.
+    assert "OPENAI_MODEL" not in str(job)
+    keyed = [step["name"] for step in job["steps"] if "OPENAI_API_KEY" in step.get("env", {})]
+    assert keyed == ["Validate required secrets", "Build digest with LangGraph"]
