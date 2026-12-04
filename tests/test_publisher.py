@@ -3,7 +3,7 @@
 import base64
 import gzip
 import subprocess
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -910,3 +910,71 @@ def test_github_graphql_request_via_token_wraps_timeout(monkeypatch):
         assert "GitHub GraphQL failed: timed out" in str(exc)
     else:
         raise AssertionError("expected RuntimeError")
+
+
+def _digest_issue(number: int, created_at: str, body: str) -> dict[str, object]:
+    return {"number": number, "created_at": created_at, "body": body}
+
+
+def test_previous_digest_links_reads_latest_issue_before_the_digest_date(monkeypatch):
+    calls: list[tuple[str, str]] = []
+
+    def fake_request(method: str, path: str, payload=None):
+        calls.append((method, path))
+        return [
+            _digest_issue(603, "2026-12-04T16:02:35Z", "- [Today](https://example.com/today)"),
+            # 03:30 UTC is still Dec 3 in New York.
+            _digest_issue(
+                602,
+                "2026-12-04T03:30:00Z",
+                "### Top Stories\n"
+                "- **[Lead](https://example.com/lead)** — Example (2 sources)<br>\n"
+                "- [Second](https://www.example.org/second?utm_source=rss) — Example\n",
+            ),
+            _digest_issue(601, "2026-12-02T16:00:00Z", "- [Older](https://example.com/older)"),
+        ]
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(publisher, "_github_api_request", fake_request)
+
+    links = publisher.previous_digest_links(date(2026, 12, 4))
+
+    assert links == [
+        "https://example.com/lead",
+        "https://www.example.org/second?utm_source=rss",
+    ]
+    assert calls == [
+        (
+            "GET",
+            "/repos/o/r/issues?labels=ai-digest&state=all&sort=created&direction=desc&per_page=5",
+        )
+    ]
+
+
+def test_previous_digest_links_skips_pull_requests_and_handles_no_history(monkeypatch):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(
+        publisher,
+        "_github_api_request",
+        lambda method, path, payload=None: [
+            {
+                "number": 9,
+                "created_at": "2026-12-03T16:00:00Z",
+                "body": "[PR](https://example.com/pr)",
+                "pull_request": {},
+            },
+            _digest_issue(603, "2026-12-04T16:02:35Z", "- [Today](https://example.com/today)"),
+        ],
+    )
+
+    assert publisher.previous_digest_links(date(2026, 12, 4)) == []
+
+
+def test_previous_digest_links_rejects_unexpected_response(monkeypatch):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(
+        publisher, "_github_api_request", lambda method, path, payload=None: {"message": "x"}
+    )
+
+    with pytest.raises(RuntimeError, match="Unexpected GitHub issue list response"):
+        publisher.previous_digest_links(date(2026, 12, 4))

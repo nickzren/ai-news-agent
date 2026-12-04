@@ -13,6 +13,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal, TypeVar, TypedDict
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
@@ -49,6 +50,7 @@ _GITHUB_SERVER_ERROR = re.compile(r"failed: 5\d\d\b|\bHTTP 5\d\d\b")
 _MAX_TITLE_STORY_CHARS = 100
 _MONTH_ABBREVS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _TOP_STORY_LINE_PATTERN = re.compile(r"^- \*\*\[(.+?)\]\(", re.MULTILINE)
+_MARKDOWN_LINK_PATTERN = re.compile(r"\]\((https?://[^)\s]+)\)")
 # Keep this aligned with the scheduled fallback preflight in .github/workflows/digest.yml.
 _DIGEST_TIME_ZONE = ZoneInfo("America/New_York")
 _OPEN_ISSUES_QUERY = """
@@ -505,15 +507,38 @@ def check_issue_status(digest_date: date | None = None) -> IssueStatusResult:
     }
 
 
-def _issue_created_today(issue: dict[str, Any], digest_date: date | None = None) -> bool:
-    created_at = str(issue.get("createdAt", ""))
+def previous_digest_links(digest_date: date | None = None) -> list[str]:
+    """Return the links in the latest digest issue created before the digest date."""
+    day = digest_date or _digest_now().date()
+    owner, repo = _get_repo_owner_name()
+    issues = _github_api_request(
+        "GET",
+        f"/repos/{owner}/{repo}/issues?labels={quote(DIGEST_ISSUE_LABEL)}"
+        "&state=all&sort=created&direction=desc&per_page=5",
+    )
+    if not isinstance(issues, list):
+        raise RuntimeError("Unexpected GitHub issue list response")
+    for issue in issues:
+        if not isinstance(issue, dict) or "pull_request" in issue:
+            continue
+        created = _issue_created_date(issue.get("created_at"))
+        if created is not None and created < day:
+            return _MARKDOWN_LINK_PATTERN.findall(str(issue.get("body") or ""))
+    return []
+
+
+def _issue_created_date(created_at: Any) -> date | None:
     try:
-        created = datetime.fromisoformat(created_at)
+        created = datetime.fromisoformat(str(created_at))
     except ValueError:
-        return False
+        return None
     if created.tzinfo is None:
-        return False
-    return created.astimezone(_DIGEST_TIME_ZONE).date() == (
+        return None
+    return created.astimezone(_DIGEST_TIME_ZONE).date()
+
+
+def _issue_created_today(issue: dict[str, Any], digest_date: date | None = None) -> bool:
+    return _issue_created_date(issue.get("createdAt", "")) == (
         digest_date or _digest_now().date()
     )
 

@@ -1809,3 +1809,59 @@ def test_node_render_writes_to_configured_output(tmp_path, monkeypatch):
     result = node_render(state)
     assert output_file.exists()
     assert result["markdown"]
+
+
+_HEALTHY_STATS = {
+    "feeds_total": 1,
+    "feeds_succeeded": 1,
+    "feeds_failed": 0,
+    "feed_errors": [],
+    "items_collected": 2,
+}
+
+
+def _repeat_and_fresh_items() -> list[dict[str, object]]:
+    return [
+        _item("https://example.com/repeat", "Repeated AI story from yesterday", 12),
+        _item("https://example.com/fresh", "Fresh AI story about chips", 11),
+    ]
+
+
+def test_export_candidate_snapshot_drops_links_from_previous_digest(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        graph, "collect_items_with_stats", lambda: (_repeat_and_fresh_items(), _HEALTHY_STATS)
+    )
+    monkeypatch.setattr(graph, "_filter_items", lambda items: items)
+    # The digest shows the display link; matching uses the normalized form.
+    monkeypatch.setattr(
+        graph,
+        "previous_digest_links",
+        lambda: ["https://WWW.example.com/repeat/?utm_source=rss"],
+    )
+
+    snapshot, status = export_candidate_snapshot(tmp_path / "candidates.json")
+
+    ids = [item["id"] for group in snapshot["groups"] for item in group["items"]]
+    assert ids == ["https://example.com/fresh"]
+    assert status["items_filtered"] == 1
+
+
+def test_node_collect_drops_links_from_previous_digest(monkeypatch):
+    monkeypatch.setattr(
+        graph, "collect_items_with_stats", lambda: (_repeat_and_fresh_items(), _HEALTHY_STATS)
+    )
+    monkeypatch.setattr(graph, "previous_digest_links", lambda: ["https://example.com/repeat"])
+
+    state = graph.node_collect({})
+
+    assert [item["id"] for item in state["items"]] == ["https://example.com/fresh"]
+
+
+def test_previous_digest_lookup_failure_keeps_all_items(monkeypatch):
+    def failing_lookup():
+        raise RuntimeError("GitHub API GET /repos/o/r/issues failed: 503")
+
+    monkeypatch.setattr(graph, "previous_digest_links", failing_lookup)
+    items = _repeat_and_fresh_items()
+
+    assert graph._drop_previously_published(items) == items

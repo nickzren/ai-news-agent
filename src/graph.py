@@ -28,7 +28,12 @@ from openai import (
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 try:
-    from collector import CollectionStats, collect_items, collect_items_with_stats
+    from collector import (
+        CollectionStats,
+        collect_items,
+        collect_items_with_stats,
+        normalize_url,
+    )
     from config import (
         CATEGORIES,
         COMPANY_NAMES,
@@ -59,9 +64,15 @@ try:
         select_top_story_ids as _select_top_story_ids,
         sort_items_by_source_role as _sort_items_by_source_role,
     )
+    from publisher import previous_digest_links
     from renderer import to_markdown
 except ModuleNotFoundError:  # pragma: no cover - module execution fallback
-    from .collector import CollectionStats, collect_items, collect_items_with_stats
+    from .collector import (
+        CollectionStats,
+        collect_items,
+        collect_items_with_stats,
+        normalize_url,
+    )
     from .config import (
         CATEGORIES,
         COMPANY_NAMES,
@@ -92,6 +103,7 @@ except ModuleNotFoundError:  # pragma: no cover - module execution fallback
         select_top_story_ids as _select_top_story_ids,
         sort_items_by_source_role as _sort_items_by_source_role,
     )
+    from .publisher import previous_digest_links
     from .renderer import to_markdown
 
 logger = logging.getLogger(__name__)
@@ -1148,8 +1160,25 @@ def _apply_structured_response(
     ))
 
 
+def _drop_previously_published(items: list[CollectedItem]) -> list[CollectedItem]:
+    """Drop items the previous digest already linked; a failed lookup keeps them all."""
+    try:
+        published = {normalize_url(link) for link in previous_digest_links()}
+    except Exception as exc:
+        logger.warning("Previous digest lookup failed; keeping all items: %s", exc)
+        return items
+    fresh = [item for item in items if item["id"] not in published]
+    if len(fresh) < len(items):
+        logger.info(
+            "Dropped %d items already in the previous digest",
+            len(items) - len(fresh),
+        )
+    return fresh
+
+
 def node_collect(state: DigestState) -> DigestState:
     items, collector_stats = collect_items_with_stats()
+    items = _drop_previously_published(items)
     logger.info("Collected %d items", len(items))
     state["items"] = items
     state["collection_stats"] = collector_stats
@@ -1160,7 +1189,7 @@ def export_candidate_snapshot(
     output_path: Path,
 ) -> tuple[dict[str, Any], CandidateExportStatus]:
     items, collector_stats = collect_items_with_stats()
-    filtered_items = _filter_items(items)
+    filtered_items = _filter_items(_drop_previously_published(items))
     snapshot_payload = build_candidate_snapshot(filtered_items)
     status = _build_candidate_export_status(
         collector_stats,
