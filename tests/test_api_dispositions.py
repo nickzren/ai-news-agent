@@ -108,6 +108,10 @@ def test_dedupe_validates_later_groups_before_promotion_or_seeding(monkeypatch):
     assert indexed == before
 
 
+# A short title makes any field applied before validation show up as a mutation.
+_RETAINED = {"item_id": "g1i1", "short_title": "API replacement"}
+
+
 @pytest.mark.parametrize("response", [
     pytest.param({}, id="omitted-items"),
     pytest.param({"items": []}, id="empty-items"),
@@ -125,14 +129,15 @@ def test_dedupe_validates_later_groups_before_promotion_or_seeding(monkeypatch):
     pytest.param({"items": [{"item_id": "g1i1"}, {"item_id": "g1i2"}], "off_topic_ids": ["unknown"]}, id="unknown-off-topic"),
     pytest.param({"items": [{"item_id": "g1i1"}, {"item_id": "g1i2"}], "off_topic_ids": [None]}, id="off-topic-id-not-string"),
     pytest.param({"items": [{"item_id": "g1i1"}, {"item_id": "g1i2"}], "off_topic_ids": None}, id="off-topic-not-list"),
-    pytest.param({"items": [{"item_id": "g1i1"}, {"item_id": "g1i2"}], "duplicates": None}, id="duplicates-not-list"),
-    pytest.param({"items": [{"item_id": "g1i1"}], "duplicates": [None]}, id="duplicate-not-object"),
-    pytest.param({"items": [{"item_id": "g1i1"}], "duplicates": [{"item_id": "g1i2"}]}, id="duplicate-without-target"),
-    pytest.param({"items": [{"item_id": "g1i1"}], "duplicates": [{"item_id": "g1i2", "duplicate_of": "g1i2"}]}, id="duplicate-of-itself"),
-    pytest.param({"items": [{"item_id": "g1i1"}], "duplicates": [{"item_id": "g1i2", "duplicate_of": "unknown"}]}, id="duplicate-of-unknown"),
+    pytest.param({"items": [_RETAINED, {"item_id": "g1i2"}], "duplicates": None}, id="duplicates-not-list"),
+    pytest.param({"items": [_RETAINED], "duplicates": [None]}, id="duplicate-not-object"),
+    pytest.param({"items": [_RETAINED], "duplicates": [{"item_id": "g1i2"}]}, id="duplicate-without-target"),
+    pytest.param({"items": [_RETAINED], "duplicates": [{"item_id": "g1i2", "duplicate_of": "g1i2"}]}, id="duplicate-of-itself"),
+    pytest.param({"items": [_RETAINED], "duplicates": [{"item_id": "g1i2", "duplicate_of": "unknown"}]}, id="duplicate-of-unknown"),
+    pytest.param({"items": [_RETAINED], "duplicates": [{"item_id": "g1i2", "duplicate_of": ["g1i1"]}]}, id="duplicate-of-not-string"),
     pytest.param({"items": [], "off_topic_ids": ["g1i1"], "duplicates": [{"item_id": "g1i2", "duplicate_of": "g1i1"}]}, id="duplicate-of-off-topic"),
-    pytest.param({"items": [{"item_id": "g1i1"}, {"item_id": "g1i2"}], "duplicates": [{"item_id": "g1i2", "duplicate_of": "g1i1"}]}, id="item-duplicate-conflict"),
-    pytest.param({"items": [{"item_id": "g1i1"}], "duplicates": [{"item_id": "g1i2", "duplicate_of": "g1i1"}, {"item_id": "g1i2", "duplicate_of": "g1i1"}]}, id="repeated-duplicate"),
+    pytest.param({"items": [_RETAINED, {"item_id": "g1i2"}], "duplicates": [{"item_id": "g1i2", "duplicate_of": "g1i1"}]}, id="item-duplicate-conflict"),
+    pytest.param({"items": [_RETAINED], "duplicates": [{"item_id": "g1i2", "duplicate_of": "g1i1"}, {"item_id": "g1i2", "duplicate_of": "g1i1"}]}, id="repeated-duplicate"),
 ])
 def test_enrichment_rejects_invalid_dispositions_without_mutation(response):
     items = [graph._seed_resolved_item(_item(i), f"g1i{i + 1}") for i in range(2)]
@@ -312,3 +317,72 @@ def test_enrichment_prompt_asks_for_duplicates_and_not_for_unrendered_summaries(
     assert '"duplicates"' in instructions and "duplicate_of" in instructions
     assert "summary_line" not in instructions
     assert "executive_summary" not in instructions
+
+
+def test_merge_keeps_coverage_already_carried_by_either_item():
+    retained = graph._seed_resolved_item(_item(0), "g1i1", duplicate_items=[_item(5)])
+    duplicate = graph._seed_resolved_item(_item(1), "g2i1", duplicate_items=[_item(6)])
+    # The same outlet under a different spelling must not be counted twice.
+    repeat = graph._seed_resolved_item({**_item(2), "source": "  wire   5 "}, "g3i1")
+
+    result = graph._apply_enrichment_response(
+        {}, [retained, duplicate, repeat],
+        {"items": [{"item_id": "g1i1"}],
+         "duplicates": [{"item_id": "g2i1", "duplicate_of": "g1i1"},
+                        {"item_id": "g3i1", "duplicate_of": "g1i1"}]},
+        skipped_items=0, log_label="test",
+    )
+
+    [kept] = result["items"]
+    assert kept["coverage_sources"] == ["Wire 5", "Wire 1", "Wire 6"]
+
+
+@pytest.mark.parametrize("order", [["g2i1", "g3i1"], ["g3i1", "g2i1"]])
+def test_promotion_picks_the_primary_source_whatever_the_response_order(order):
+    items = [
+        graph._seed_resolved_item(_item(0, feed_mode="discovery_only"), "g1i1"),
+        graph._seed_resolved_item(_item(1), "g2i1"),
+        graph._seed_resolved_item({**_item(2), "source_role": "primary"}, "g3i1"),
+    ]
+
+    result = graph._apply_enrichment_response(
+        {}, items,
+        {"items": [{"item_id": "g1i1"}],
+         "duplicates": [{"item_id": item_id, "duplicate_of": "g1i1"} for item_id in order]},
+        skipped_items=0, log_label="test",
+    )
+
+    [kept] = result["items"]
+    assert kept["_prompt_id"] == "g3i1"
+    assert sorted(kept["coverage_sources"]) == ["Wire 0", "Wire 1"]
+
+
+def test_promoted_item_without_a_short_title_keeps_its_own_headline():
+    newsletter = {**_item(0, feed_mode="discovery_only"), "title": "Newsletter take", "original_title": "Newsletter take"}
+    items = [
+        graph._seed_resolved_item(newsletter, "g1i1"),
+        graph._seed_resolved_item(_item(1), "g2i1"),
+    ]
+
+    result = graph._apply_enrichment_response(
+        {}, items,
+        {"items": [{"item_id": "g1i1"}], "duplicates": [{"item_id": "g2i1", "duplicate_of": "g1i1"}]},
+        skipped_items=0, log_label="test",
+    )
+
+    [kept] = result["items"]
+    assert (kept["_prompt_id"], kept["title"]) == ("g2i1", _TITLE)
+
+
+def test_top_story_naming_a_merged_duplicate_follows_it_to_the_retained_item():
+    items = [graph._seed_resolved_item(_item(i), f"g{i + 1}i1") for i in range(3)]
+
+    result = graph._apply_enrichment_response(
+        {}, items,
+        {"items": [{"item_id": "g1i1"}, {"item_id": "g3i1"}],
+         "duplicates": [{"item_id": "g2i1", "duplicate_of": "g1i1"}],
+         "top_stories": ["g2i1"]},
+        skipped_items=0, log_label="test",
+    )
+
+    assert result["top_stories"] == ["g1i1"]

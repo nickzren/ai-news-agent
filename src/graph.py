@@ -985,11 +985,9 @@ def _validate_enrichment_dispositions(
         if not isinstance(duplicate, dict):
             raise ValueError("LLM enrichment duplicate must be an object")
         record_item(duplicate.get("item_id"))
-        if duplicate.get("duplicate_of") not in retained_ids:
-            raise ValueError(
-                "Enrichment duplicate_of is not a retained item: "
-                f"{duplicate.get('duplicate_of')}"
-            )
+        target = duplicate.get("duplicate_of")
+        if not isinstance(target, str) or target not in retained_ids:
+            raise ValueError(f"Enrichment duplicate_of is not a retained item: {target}")
 
     missing = sorted(expected_ids - seen_ids)
     if missing:
@@ -1003,38 +1001,49 @@ def _is_discovery_only(item: ResolvedItem) -> bool:
     return bool(_normalize_feed_mode(item.get("feed_mode")) == "discovery_only")
 
 
-def _merge_enrichment_duplicates(
-    enriched_items: list[ResolvedItem],
+def _resolve_enrichment_clusters(
     item_lookup: dict[str, ResolvedItem],
+    response_items: list[dict[str, Any]],
     duplicates: list[dict[str, Any]],
-) -> dict[str, str]:
-    """Fold same-story items into the retained one; return retained IDs that were promoted."""
-    positions = {str(item["_prompt_id"]): index for index, item in enumerate(enriched_items)}
-    promoted_ids: dict[str, str] = {}
+) -> tuple[dict[str, ResolvedItem], dict[str, str]]:
+    """Choose the item to render for each retained ID and give it its duplicates' sources.
+
+    Returns the rendered item per retained ID, and every member ID mapped to the rendered ID.
+    """
+    members: dict[str, list[str]] = {
+        response_item["item_id"]: [response_item["item_id"]] for response_item in response_items
+    }
     for duplicate in duplicates:
-        position = positions[duplicate["duplicate_of"]]
-        kept = enriched_items[position]
-        merged = item_lookup[duplicate["item_id"]]
-        if _is_discovery_only(kept) and not _is_discovery_only(merged):
-            # Discovery-only items are never rendered, so the core item carries the story.
-            merged["category"] = kept["category"]
-            merged["title"] = kept["title"]
-            merged["tier"] = kept["tier"]
-            merged["summary_line"] = kept["summary_line"]
-            kept, merged = merged, kept
-            enriched_items[position] = kept
-            promoted_ids[duplicate["duplicate_of"]] = duplicate["item_id"]
-        kept["coverage_sources"] = _normalize_coverage_sources(
-            str(kept.get("source", "")),
+        members[duplicate["duplicate_of"]].append(duplicate["item_id"])
+
+    rendered: dict[str, ResolvedItem] = {}
+    aliases: dict[str, str] = {}
+    for retained_id, member_ids in members.items():
+        cluster = [item_lookup[member_id] for member_id in member_ids]
+        chosen = cluster[0]
+        if _is_discovery_only(chosen):
+            # Discovery-only items are never rendered, so a core report carries the story.
+            core_items = [item for item in cluster if not _is_discovery_only(item)]
+            if core_items:
+                chosen = min(core_items, key=_group_item_sort_key)
+        chosen["coverage_sources"] = _normalize_coverage_sources(
+            str(chosen.get("source", "")),
             [
-                *kept.get("coverage_sources", []),
-                str(merged.get("source", "")),
-                *merged.get("coverage_sources", []),
+                *chosen.get("coverage_sources", []),
+                *(
+                    source
+                    for item in cluster
+                    if item is not chosen
+                    for source in (str(item.get("source", "")), *item.get("coverage_sources", []))
+                ),
             ],
         )
+        rendered[retained_id] = chosen
+        for member_id in member_ids:
+            aliases[member_id] = str(chosen["_prompt_id"])
     if duplicates:
         logger.info("Merged %d same-story items during enrichment", len(duplicates))
-    return promoted_ids
+    return rendered, aliases
 
 
 def _apply_enrichment_response(
@@ -1064,10 +1073,10 @@ def _apply_enrichment_response(
     top_story_ids = [str(s).strip() for s in raw_top_stories if isinstance(s, str)]
     off_topic_ids = set(raw_off_topic_ids)
     enriched_items: list[ResolvedItem] = []
+    rendered_items, aliases = _resolve_enrichment_clusters(item_lookup, response_items, duplicates)
 
     for response_item in response_items:
-        item_id = response_item["item_id"]
-        item = item_lookup[item_id]
+        item = rendered_items[response_item["item_id"]]
         item["category"] = _validate_category(response_item.get("category"), item)
         item["title"] = _clean_short_title(
             response_item.get("short_title"),
@@ -1083,8 +1092,7 @@ def _apply_enrichment_response(
         item["tier"] = raw_tier if raw_tier in ("high", "normal") else "normal"
         enriched_items.append(item)
 
-    promoted_ids = _merge_enrichment_duplicates(enriched_items, item_lookup, duplicates)
-    top_story_ids = [promoted_ids.get(story_id, story_id) for story_id in top_story_ids]
+    top_story_ids = [aliases.get(story_id, story_id) for story_id in top_story_ids]
 
     state["executive_summary"] = executive_summary
     state["top_stories"] = top_story_ids
@@ -1442,8 +1450,8 @@ def _enrich_resolved_items(
 Items with matching headlines were already merged, but different outlets can still report the same story under different headlines.
 
 Rules:
-- Include every input item ID exactly once: as an item_id in items, in off_topic_ids, or as an item_id in duplicates. Do not repeat IDs, invent IDs, or put an ID in more than one place. Return all three lists, using [] when empty.
-- If two or more items report the same underlying story (the same announcement, release, deal, ruling or incident), retain one in items and list each of the others once in duplicates, with duplicate_of set to the retained item's ID. Retain a core item over a discovery_only one, then the primary source, then the most informative report. A follow-up that reports a distinct new development is not a duplicate. When unsure, keep both.
+- Include every input item ID exactly once: as an item_id in items, in off_topic_ids, or as an item_id in duplicates. Do not repeat IDs, invent IDs, or give an ID more than one of these dispositions. Return all three lists, using [] when empty.
+- If two or more items report the same underlying story (the same announcement, release, deal, ruling or incident), retain one in items and list each of the others once in duplicates, with duplicate_of set to the retained item's ID. Retain a core item over a discovery_only one, then the primary source, then the most informative report. duplicate_of must be an ID you listed in items. If the story itself is off-topic, put every report of it in off_topic_ids and none in duplicates. A follow-up that reports a distinct new development is not a duplicate. When unsure, keep both.
 - Mark clearly off-topic or low-signal items for a daily AI digest as off-topic.
 - Treat these as low-signal unless they reflect a material industry change: tutorials, Academy lessons, prompt guides, event promos, conference marketing, discount posts, and lightweight culture/reaction pieces.
 - For each retained item, assign exactly one category from this list:
