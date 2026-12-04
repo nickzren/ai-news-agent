@@ -35,6 +35,8 @@ Codex runs locally at 11:00 a.m. Eastern and sends the finished digest to GitHub
 
 Manual dispatch of the API workflow bypasses its scheduled preflight. Push and pull request CI runs `pytest` and `mypy`. Direct `--publish-issue` remains a manual fallback.
 
+To exercise the fallback on a real runner without publishing, push a temporary commit to a throwaway branch in which `.github/workflows/digest.yml` is replaced by a copy that triggers only on `push` to that branch, sets `permissions` to `contents: read` and `issues: read`, and drops the publish step. Stop it at `--candidates-only`, or build with the model and print `news.md`. The file keeps its path, so the run appears under the existing workflow and leaves no extra entry in the Actions list. Delete the branch afterwards. Do not dispatch `digest.yml` manually as a test: that overwrites the day's issue.
+
 ### Publication safety
 
 `--dispatch-publish` freezes one `America/New_York` date and sends it as the required `digest_date` workflow input alongside the title and compressed body. The receiver passes it unchanged as `DIGEST_DATE`. Actions publishing rejects missing, malformed, noncanonical, past or future dates before contacting GitHub, and checks the date again after issue lookup before starting a write. An observed Eastern date change stops publication; a UTC date change alone does not invalidate the payload. The guard cannot undo a request already accepted by GitHub.
